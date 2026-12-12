@@ -1,0 +1,326 @@
+name: Build iOS Feel Launcher
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Write launcher project
+        run: |
+          mkdir -p app/src/main/java/com/epic/iosfeel app/src/main/res/values
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "IOSFeel"
+          include(":app")
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.0' apply false }
+          EOF
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+            namespace 'com.epic.iosfeel'
+            compileSdk 34
+            defaultConfig { applicationId 'com.epic.iosfeel'; minSdk 21; targetSdk 34; versionCode 1; versionName '1.0' }
+            compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <queries>
+              <intent>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+              </intent>
+            </queries>
+            <application android:label="iOS Feel" android:icon="@android:drawable/sym_def_app_icon" android:theme="@style/AppTheme">
+              <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:stateNotNeeded="true" android:screenOrientation="portrait">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.HOME" />
+                  <category android:name="android.intent.category.DEFAULT" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/res/values/styles.xml <<'EOF'
+          <resources>
+            <style name="AppTheme" parent="android:Theme.Material.Wallpaper.NoTitleBar">
+              <item name="android:statusBarColor">@android:color/transparent</item>
+              <item name="android:navigationBarColor">@android:color/transparent</item>
+              <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+              <item name="android:windowShowWallpaper">true</item>
+              <item name="android:windowBackground">@android:color/transparent</item>
+            </style>
+          </resources>
+          EOF
+          cat > app/src/main/java/com/epic/iosfeel/MainActivity.java <<'EOF'
+          package com.epic.iosfeel;
+
+          import android.app.Activity;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.content.pm.ResolveInfo;
+          import android.graphics.Color;
+          import android.graphics.Outline;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.AdaptiveIconDrawable;
+          import android.graphics.drawable.Drawable;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.text.TextUtils;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.ViewOutlineProvider;
+          import android.widget.FrameLayout;
+          import android.widget.HorizontalScrollView;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.TextClock;
+          import android.widget.TextView;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.List;
+
+          public class MainActivity extends Activity {
+            Pager pager; View[] dv = new View[0]; PackageManager pm;
+            int pages, W, lastCount = -1, lastDot = -1; float d;
+
+            int dp(float v) { return (int) (v * d + .5f); }
+
+            GradientDrawable glass(float r) {
+              GradientDrawable g = new GradientDrawable();
+              g.setColor(0x42FFFFFF); g.setCornerRadius(dp(r)); g.setStroke(dp(1), 0x70FFFFFF);
+              return g;
+            }
+
+            class Pager extends HorizontalScrollView {
+              int start;
+              Pager(Context c) { super(c); setHorizontalScrollBarEnabled(false); setOverScrollMode(OVER_SCROLL_NEVER); }
+              public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) start = getScrollX();
+                return super.onInterceptTouchEvent(e);
+              }
+              public boolean onTouchEvent(MotionEvent e) {
+                int a = e.getActionMasked();
+                if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                  int p0 = Math.round(start / (float) W), dx = getScrollX() - start;
+                  int p = dx > W / 7 ? p0 + 1 : dx < -W / 7 ? p0 - 1 : p0;
+                  p = Math.max(0, Math.min(pages - 1, p));
+                  smoothScrollTo(p * W, 0);
+                  return true;
+                }
+                return super.onTouchEvent(e);
+              }
+              protected void onScrollChanged(int l, int t, int ol, int ot) {
+                super.onScrollChanged(l, t, ol, ot);
+                setDots(Math.round(l / (float) W));
+              }
+            }
+
+            void setDots(int cur) {
+              if (cur == lastDot) return;
+              lastDot = cur;
+              for (int i = 0; i < dv.length; i++) {
+                GradientDrawable g = new GradientDrawable();
+                g.setShape(GradientDrawable.OVAL); g.setColor(i == cur ? 0xFFFFFFFF : 0x66FFFFFF);
+                dv[i].setBackground(g);
+              }
+            }
+
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              d = getResources().getDisplayMetrics().density;
+              W = getResources().getDisplayMetrics().widthPixels;
+              pm = getPackageManager();
+              getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+              build();
+            }
+
+            @Override protected void onResume() {
+              super.onResume();
+              Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+              if (pm.queryIntentActivities(q, 0).size() != lastCount) build();
+            }
+
+            @Override protected void onNewIntent(Intent i) {
+              super.onNewIntent(i);
+              if (pager != null) pager.smoothScrollTo(0, 0);
+            }
+
+            @Override public void onBackPressed() { }
+
+            void build() {
+              Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+              List<ResolveInfo> all = pm.queryIntentActivities(q, 0);
+              lastCount = all.size();
+              List<ResolveInfo> apps = new ArrayList<>();
+              for (ResolveInfo r : all) if (!r.activityInfo.packageName.equals(getPackageName())) apps.add(r);
+              Collections.sort(apps, new ResolveInfo.DisplayNameComparator(pm));
+              List<ResolveInfo> dock = new ArrayList<>();
+              String[][] g = {{"phone", "dialer"}, {"messag", "sms"}, {"chrome", "browser"}, {"camera"}};
+              for (String[] ks : g) {
+                for (ResolveInfo r : apps) {
+                  String n = r.loadLabel(pm).toString().toLowerCase();
+                  boolean hit = false;
+                  for (String k : ks) if (n.contains(k)) hit = true;
+                  if (hit) { dock.add(r); apps.remove(r); break; }
+                }
+              }
+              while (dock.size() < 4 && !apps.isEmpty()) dock.add(apps.remove(0));
+
+              int sbId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+              int sb = sbId > 0 ? getResources().getDimensionPixelSize(sbId) : dp(24);
+              int availH = getResources().getDisplayMetrics().heightPixels - sb - dp(48) - dp(30) - dp(112) - dp(26);
+              int rows = Math.max(3, availH / dp(92));
+              int rows0 = Math.max(2, (availH - dp(120)) / dp(92));
+
+              LinearLayout strip = new LinearLayout(this);
+              int idx = 0; pages = 0;
+              while (true) {
+                boolean first = pages == 0;
+                int rn = first ? rows0 : rows, cap = rn * 4;
+                List<ResolveInfo> sub = new ArrayList<>();
+                while (sub.size() < cap && idx < apps.size()) sub.add(apps.get(idx++));
+                strip.addView(pageView(sub, first, rn), new LinearLayout.LayoutParams(W, -1));
+                pages++;
+                if (idx >= apps.size()) break;
+              }
+              pager = new Pager(this);
+              pager.addView(strip, new FrameLayout.LayoutParams(-2, -1));
+
+              LinearLayout dots = new LinearLayout(this);
+              dv = new View[pages]; lastDot = -1;
+              for (int i = 0; i < pages; i++) {
+                dv[i] = new View(this);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(7), dp(7));
+                lp.setMargins(dp(4), dp(7), dp(4), dp(7));
+                dots.addView(dv[i], lp);
+              }
+              setDots(0);
+
+              LinearLayout dk = new LinearLayout(this);
+              dk.setBackground(glass(34)); dk.setPadding(dp(10), dp(12), dp(10), dp(12));
+              for (ResolveInfo r : dock) dk.addView(cell(r, false), new LinearLayout.LayoutParams(0, -2, 1));
+
+              LinearLayout col = new LinearLayout(this);
+              col.setOrientation(LinearLayout.VERTICAL);
+              col.setPadding(0, sb + dp(14), 0, dp(14));
+              col.addView(pager, new LinearLayout.LayoutParams(-1, 0, 1));
+              LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(-2, -2);
+              dl.gravity = Gravity.CENTER_HORIZONTAL;
+              col.addView(dots, dl);
+              LinearLayout.LayoutParams kl = new LinearLayout.LayoutParams(-1, -2);
+              kl.setMargins(dp(14), dp(6), dp(14), 0);
+              col.addView(dk, kl);
+
+              FrameLayout root = new FrameLayout(this);
+              root.addView(col, new FrameLayout.LayoutParams(-1, -1));
+              setContentView(root);
+            }
+
+            LinearLayout pageView(List<ResolveInfo> sub, boolean widget, int rowsN) {
+              LinearLayout pg = new LinearLayout(this);
+              pg.setOrientation(LinearLayout.VERTICAL);
+              pg.setPadding(dp(14), 0, dp(14), 0);
+              if (widget) {
+                LinearLayout w = new LinearLayout(this);
+                w.setOrientation(LinearLayout.VERTICAL);
+                w.setBackground(glass(26)); w.setPadding(dp(18), dp(10), dp(18), dp(14));
+                TextClock tc = new TextClock(this);
+                tc.setFormat12Hour("h:mm"); tc.setFormat24Hour("H:mm");
+                tc.setTextColor(Color.WHITE); tc.setTextSize(46);
+                tc.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+                TextClock dt = new TextClock(this);
+                dt.setFormat12Hour("EEEE, d MMMM"); dt.setFormat24Hour("EEEE, d MMMM");
+                dt.setTextColor(Color.WHITE); dt.setTextSize(15);
+                w.addView(tc); w.addView(dt);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.bottomMargin = dp(16);
+                pg.addView(w, lp);
+              }
+              int idx = 0;
+              for (int r = 0; r < rowsN; r++) {
+                LinearLayout row = new LinearLayout(this);
+                for (int k = 0; k < 4; k++) {
+                  View v = idx < sub.size() ? cell(sub.get(idx++), true) : new View(this);
+                  row.addView(v, new LinearLayout.LayoutParams(0, -2, 1));
+                }
+                pg.addView(row, new LinearLayout.LayoutParams(-1, dp(92)));
+              }
+              return pg;
+            }
+
+            View cell(final ResolveInfo r, boolean label) {
+              LinearLayout c = new LinearLayout(this);
+              c.setOrientation(LinearLayout.VERTICAL);
+              c.setGravity(Gravity.CENTER_HORIZONTAL);
+              FrameLayout box = new FrameLayout(this);
+              box.setOutlineProvider(new ViewOutlineProvider() {
+                public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), v.getWidth() * 0.225f); }
+              });
+              box.setClipToOutline(true); box.setElevation(dp(3));
+              Drawable dr = r.loadIcon(pm);
+              boolean ad = Build.VERSION.SDK_INT >= 26 && dr instanceof AdaptiveIconDrawable;
+              ImageView iv = new ImageView(this);
+              iv.setImageDrawable(dr);
+              int sz = ad ? dp(90) : dp(60);
+              if (!ad) { box.setBackgroundColor(Color.WHITE); iv.setPadding(dp(6), dp(6), dp(6), dp(6)); }
+              box.addView(iv, new FrameLayout.LayoutParams(sz, sz, Gravity.CENTER));
+              c.addView(box, new LinearLayout.LayoutParams(dp(60), dp(60)));
+              if (label) {
+                TextView t = new TextView(this);
+                t.setText(r.loadLabel(pm)); t.setTextColor(Color.WHITE); t.setTextSize(11);
+                t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.END); t.setGravity(Gravity.CENTER);
+                t.setShadowLayer(3, 0, 1, 0x99000000); t.setPadding(dp(2), dp(5), dp(2), 0);
+                c.addView(t, new LinearLayout.LayoutParams(-1, -2));
+              }
+              c.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                  try {
+                    startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                      .setComponent(new ComponentName(r.activityInfo.packageName, r.activityInfo.name))
+                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+                  } catch (Exception e) { }
+                }
+              });
+              c.setOnLongClickListener(new View.OnLongClickListener() {
+                public boolean onLongClick(View v) {
+                  try {
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + r.activityInfo.packageName)));
+                  } catch (Exception e) { }
+                  return true;
+                }
+              });
+              return c;
+            }
+          }
+          EOF
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-feel-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
